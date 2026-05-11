@@ -71,7 +71,7 @@ MIDDLEWARE = [
 # =========================
 
 ROOT_URLCONF = 'healthtrack.urls'
-
+APPEND_SLASH = False
 
 # =========================
 # TEMPLATES

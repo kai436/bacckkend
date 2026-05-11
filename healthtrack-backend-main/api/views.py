@@ -1,560 +1,196 @@
 from rest_framework.views import APIView
 from rest_framework.response import Response
-from rest_framework import status
-
-from django.contrib.auth.models import User
-from django.contrib.auth import authenticate
-
-from rest_framework.authtoken.models import Token
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.authentication import TokenAuthentication
+from django.contrib.auth.models import User
+from django.contrib.auth import authenticate
+from rest_framework.authtoken.models import Token
+from .models import HealthRecord, Appointment, Medication
 
-from .models import (
-    HealthRecord,
-    Appointment,
-    Medication
-)
-
-# =========================
-# REGISTER
-# =========================
-
+# ===== AUTH =====
 class RegisterView(APIView):
-
     authentication_classes = []
     permission_classes = []
 
     def post(self, request):
+        username = request.data.get("username", "").strip()
+        password = request.data.get("password", "").strip()
+        email = request.data.get("email", "").strip()
 
-        print("REGISTER REQUEST:", request.data)
+        if not username or not password:
+            return Response({"error": "Username and password required"}, status=400)
+        if User.objects.filter(username=username).exists():
+            return Response({"error": "Username already exists"}, status=400)
 
-        username = str(
-            request.data.get("username", "")
-        ).strip()
+        user = User.objects.create_user(username=username, password=password, email=email)
+        token = Token.objects.create(user=user)
+        return Response({"message": "Signup successful", "token": token.key, "username": user.username})
 
-        email = str(
-            request.data.get("email", "")
-        ).strip()
-
-        password = str(
-            request.data.get("password", "")
-        ).strip()
-
-        # =========================
-        # VALIDATION
-        # =========================
-
-        if username == "" or password == "":
-
-            return Response(
-                {
-                    "error":
-                    "Username and password required"
-                },
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        # =========================
-        # USER EXISTS
-        # =========================
-
-        if User.objects.filter(
-            username=username
-        ).exists():
-
-            return Response(
-                {
-                    "error":
-                    "Username already exists"
-                },
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        # =========================
-        # CREATE USER
-        # =========================
-
-        user = User.objects.create_user(
-            username=username,
-            email=email,
-            password=password
-        )
-
-        # =========================
-        # CREATE TOKEN
-        # =========================
-
-        token = Token.objects.create(
-            user=user
-        )
-
-        return Response({
-            "message": "Signup successful",
-            "token": token.key,
-            "username": user.username
-        })
-
-# =========================
-# LOGIN
-# =========================
 
 class LoginView(APIView):
-
     authentication_classes = []
     permission_classes = []
 
     def post(self, request):
-
         username = request.data.get("username")
         password = request.data.get("password")
-
-        user = authenticate(
-            username=username,
-            password=password
-        )
-
-        if user is None:
-
-            return Response(
-                {"error": "Invalid credentials"},
-                status=401
-            )
-
-        token, created = Token.objects.get_or_create(
-            user=user
-        )
-
-        return Response({
-            "token": token.key,
-            "username": user.username
-        })
+        user = authenticate(username=username, password=password)
+        if not user:
+            return Response({"error": "Invalid credentials"}, status=401)
+        token, _ = Token.objects.get_or_create(user=user)
+        return Response({"token": token.key, "username": user.username})
 
 
-# =========================
-# DASHBOARD
-# =========================
-
+# ===== DASHBOARD =====
 class DashboardView(APIView):
-
     authentication_classes = [TokenAuthentication]
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-
+        records_count = HealthRecord.objects.filter(user=request.user).count()
+        appointments_count = Appointment.objects.filter(user=request.user).count()
+        meds_count = Medication.objects.filter(user=request.user).count()
         return Response({
-            "message": "Welcome to dashboard",
-            "username": request.user.username
+            "username": request.user.username,
+            "total_records": records_count,
+            "total_appointments": appointments_count,
+            "total_meds": meds_count
         })
 
 
-# =========================
-# HEALTH PROFILE
-# =========================
-
-class HealthProfileView(APIView):
-
-    authentication_classes = [TokenAuthentication]
-    permission_classes = [IsAuthenticated]
-
-    def get(self, request):
-
-        return Response({
-            "username": request.user.username
-        })
-
-
-# =========================
-# FACE SCAN
-# =========================
-
-class FaceScanView(APIView):
-
-    authentication_classes = [TokenAuthentication]
-    permission_classes = [IsAuthenticated]
-
-    def post(self, request):
-
-        return Response({
-            "message": "Face scan successful",
-            "status": "healthy"
-        })
-
-
-# =========================
-# HEALTH RECORDS
-# =========================
-
+# ===== HEALTH RECORDS =====
 class HealthRecordListCreateView(APIView):
-
     authentication_classes = [TokenAuthentication]
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-
-        records = HealthRecord.objects.filter(
-            user=request.user
-        ).order_by("-created_at")
-
-        data = []
-
-        for record in records:
-
-            data.append({
-                "id": record.id,
-                "patient_name": record.patient_name,
-                "age": record.age,
-                "diagnosis": record.diagnosis,
-                "blood_pressure": record.blood_pressure,
-                "heart_rate": record.heart_rate,
-                "blood_sugar": record.blood_sugar,
-                "temperature": record.temperature,
-                "notes": record.notes,
-                "created_at": record.created_at,
-            })
-
+        records = HealthRecord.objects.filter(user=request.user).order_by("-created_at")
+        data = [
+            {
+                "id": r.id,
+                "patient_name": r.patient_name,
+                "age": r.age,
+                "blood_pressure": r.blood_pressure,
+                "heart_rate": r.heart_rate,
+                "blood_sugar": r.blood_sugar,
+                "temperature": r.temperature,
+                "notes": r.notes
+            } for r in records
+        ]
         return Response(data)
 
     def post(self, request):
-
         record = HealthRecord.objects.create(
             user=request.user,
             patient_name=request.user.username,
             age=request.data.get("age", 0),
-            diagnosis=request.data.get(
-                "notes",
-                "No diagnosis"
-            ),
-            blood_pressure=request.data.get(
-                "blood_pressure",
-                ""
-            ),
-            heart_rate=request.data.get(
-                "heart_rate",
-                ""
-            ),
-            blood_sugar=request.data.get(
-                "blood_sugar",
-                ""
-            ),
-            temperature=request.data.get(
-                "temperature",
-                ""
-            ),
-            notes=request.data.get(
-                "notes",
-                ""
-            ),
+            blood_pressure=request.data.get("blood_pressure", ""),
+            heart_rate=request.data.get("heart_rate", ""),
+            blood_sugar=request.data.get("blood_sugar", ""),
+            temperature=request.data.get("temperature", ""),
+            notes=request.data.get("notes", "")
         )
-
-        return Response({
-            "message": "Record created",
-            "id": record.id
-        })
+        return Response({"message": "Record created", "id": record.id})
 
 
 class HealthRecordDetailView(APIView):
-
     authentication_classes = [TokenAuthentication]
     permission_classes = [IsAuthenticated]
 
     def put(self, request, pk):
-
-        try:
-
-            record = HealthRecord.objects.get(
-                id=pk,
-                user=request.user
-            )
-
-            record.blood_pressure = request.data.get(
-                "blood_pressure",
-                record.blood_pressure
-            )
-
-            record.heart_rate = request.data.get(
-                "heart_rate",
-                record.heart_rate
-            )
-
-            record.blood_sugar = request.data.get(
-                "blood_sugar",
-                record.blood_sugar
-            )
-
-            record.temperature = request.data.get(
-                "temperature",
-                record.temperature
-            )
-
-            record.notes = request.data.get(
-                "notes",
-                record.notes
-            )
-
-            record.save()
-
-            return Response({
-                "message": "Record updated"
-            })
-
-        except HealthRecord.DoesNotExist:
-
-            return Response(
-                {"error": "Record not found"},
-                status=404
-            )
+        record = HealthRecord.objects.get(id=pk, user=request.user)
+        record.age = request.data.get("age", record.age)
+        record.blood_pressure = request.data.get("blood_pressure", record.blood_pressure)
+        record.heart_rate = request.data.get("heart_rate", record.heart_rate)
+        record.blood_sugar = request.data.get("blood_sugar", record.blood_sugar)
+        record.temperature = request.data.get("temperature", record.temperature)
+        record.notes = request.data.get("notes", record.notes)
+        record.save()
+        return Response({"message": "Record updated"})
 
     def delete(self, request, pk):
-
-        try:
-
-            record = HealthRecord.objects.get(
-                id=pk,
-                user=request.user
-            )
-
-            record.delete()
-
-            return Response({
-                "message": "Record deleted"
-            })
-
-        except HealthRecord.DoesNotExist:
-
-            return Response(
-                {"error": "Record not found"},
-                status=404
-            )
+        record = HealthRecord.objects.get(id=pk, user=request.user)
+        record.delete()
+        return Response({"message": "Record deleted"})
 
 
-# =========================
-# APPOINTMENTS CRUD
-# =========================
-
-class AppointmentView(APIView):
-
+# ===== APPOINTMENTS =====
+class AppointmentListCreateView(APIView):
     authentication_classes = [TokenAuthentication]
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-
-        appointments = Appointment.objects.filter(
-            user=request.user
-        ).order_by("-id")
-
-        data = []
-
-        for item in appointments:
-
-            data.append({
-                "id": item.id,
-                "title": item.title,
-                "doctor": item.doctor,
-                "date": item.date,
-                "time": item.time,
-                "notes": item.notes,
-            })
-
+        appointments = Appointment.objects.filter(user=request.user).order_by("-id")
+        data = [{"id": a.id, "title": a.title, "doctor": a.doctor, "date": a.date, "time": a.time, "notes": a.notes} for a in appointments]
         return Response(data)
 
     def post(self, request):
-
         appointment = Appointment.objects.create(
             user=request.user,
             title=request.data.get("title"),
             doctor=request.data.get("doctor"),
             date=request.data.get("date"),
             time=request.data.get("time"),
-            notes=request.data.get("notes"),
+            notes=request.data.get("notes")
         )
-
-        return Response({
-            "message": "Appointment created",
-            "id": appointment.id
-        })
-
-    def put(self, request):
-
-        try:
-
-            appointment_id = request.data.get("id")
-
-            appointment = Appointment.objects.get(
-                id=appointment_id,
-                user=request.user
-            )
-
-            appointment.title = request.data.get(
-                "title",
-                appointment.title
-            )
-
-            appointment.doctor = request.data.get(
-                "doctor",
-                appointment.doctor
-            )
-
-            appointment.date = request.data.get(
-                "date",
-                appointment.date
-            )
-
-            appointment.time = request.data.get(
-                "time",
-                appointment.time
-            )
-
-            appointment.notes = request.data.get(
-                "notes",
-                appointment.notes
-            )
-
-            appointment.save()
-
-            return Response({
-                "message": "Appointment updated"
-            })
-
-        except Appointment.DoesNotExist:
-
-            return Response(
-                {"error": "Appointment not found"},
-                status=404
-            )
-
-    def delete(self, request):
-
-        try:
-
-            appointment_id = request.data.get("id")
-
-            appointment = Appointment.objects.get(
-                id=appointment_id,
-                user=request.user
-            )
-
-            appointment.delete()
-
-            return Response({
-                "message": "Appointment deleted"
-            })
-
-        except Appointment.DoesNotExist:
-
-            return Response(
-                {"error": "Appointment not found"},
-                status=404
-            )
+        return Response({"message": "Appointment created", "id": appointment.id})
 
 
-# =========================
-# MEDICATION CRUD
-# =========================
+class AppointmentDetailView(APIView):
+    authentication_classes = [TokenAuthentication]
+    permission_classes = [IsAuthenticated]
 
-class MedicationView(APIView):
+    def put(self, request, pk):
+        appointment = Appointment.objects.get(id=pk, user=request.user)
+        appointment.title = request.data.get("title", appointment.title)
+        appointment.doctor = request.data.get("doctor", appointment.doctor)
+        appointment.date = request.data.get("date", appointment.date)
+        appointment.time = request.data.get("time", appointment.time)
+        appointment.notes = request.data.get("notes", appointment.notes)
+        appointment.save()
+        return Response({"message": "Appointment updated"})
 
+    def delete(self, request, pk):
+        appointment = Appointment.objects.get(id=pk, user=request.user)
+        appointment.delete()
+        return Response({"message": "Appointment deleted"})
+
+
+# ===== MEDICATIONS =====
+class MedicationListCreateView(APIView):
     authentication_classes = [TokenAuthentication]
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-
-        medications = Medication.objects.filter(
-            user=request.user
-        ).order_by("-id")
-
-        data = []
-
-        for item in medications:
-
-            data.append({
-                "id": item.id,
-                "name": item.name,
-                "dosage": item.dosage,
-                "frequency": item.frequency,
-                "notes": item.notes,
-            })
-
+        meds = Medication.objects.filter(user=request.user).order_by("-id")
+        data = [{"id": m.id, "name": m.name, "dosage": m.dosage, "frequency": m.frequency, "notes": m.notes} for m in meds]
         return Response(data)
 
     def post(self, request):
-
-        medication = Medication.objects.create(
+        med = Medication.objects.create(
             user=request.user,
             name=request.data.get("name"),
             dosage=request.data.get("dosage"),
             frequency=request.data.get("frequency"),
-            notes=request.data.get("notes"),
+            notes=request.data.get("notes")
         )
+        return Response({"message": "Medication created", "id": med.id})
 
-        return Response({
-            "message": "Medication created",
-            "id": medication.id
-        })
 
-    def put(self, request):
+class MedicationDetailView(APIView):
+    authentication_classes = [TokenAuthentication]
+    permission_classes = [IsAuthenticated]
 
-        try:
+    def put(self, request, pk):
+        med = Medication.objects.get(id=pk, user=request.user)
+        med.name = request.data.get("name", med.name)
+        med.dosage = request.data.get("dosage", med.dosage)
+        med.frequency = request.data.get("frequency", med.frequency)
+        med.notes = request.data.get("notes", med.notes)
+        med.save()
+        return Response({"message": "Medication updated"})
 
-            medication_id = request.data.get("id")
-
-            medication = Medication.objects.get(
-                id=medication_id,
-                user=request.user
-            )
-
-            medication.name = request.data.get(
-                "name",
-                medication.name
-            )
-
-            medication.dosage = request.data.get(
-                "dosage",
-                medication.dosage
-            )
-
-            medication.frequency = request.data.get(
-                "frequency",
-                medication.frequency
-            )
-
-            medication.notes = request.data.get(
-                "notes",
-                medication.notes
-            )
-
-            medication.save()
-
-            return Response({
-                "message": "Medication updated"
-            })
-
-        except Medication.DoesNotExist:
-
-            return Response(
-                {"error": "Medication not found"},
-                status=404
-            )
-
-    def delete(self, request):
-
-        try:
-
-            medication_id = request.data.get("id")
-
-            medication = Medication.objects.get(
-                id=medication_id,
-                user=request.user
-            )
-
-            medication.delete()
-
-            return Response({
-                "message": "Medication deleted"
-            })
-
-        except Medication.DoesNotExist:
-
-            return Response(
-                {"error": "Medication not found"},
-                status=404
-            )
+    def delete(self, request, pk):
+        med = Medication.objects.get(id=pk, user=request.user)
+        med.delete()
+        return Response({"message": "Medication deleted"})
